@@ -81,6 +81,7 @@ class SystemMonitorPro:
         self.running = True
         self.stop_event = threading.Event()
         self.current_tab = "dashboard"
+        self.cleanup_task_running = False
 
         self.metrics = {
             "cpu": 0.0,
@@ -472,6 +473,14 @@ class SystemMonitorPro:
         pid = self.get_selected_process_pid()
         if pid is None:
             return
+        if not messagebox.askyesno(
+            "Confirm Boost",
+            (
+                f"Boost priority for PID {pid}?\n\n"
+                "Warning: Raising process priority can impact system stability."
+            ),
+        ):
+            return
         try:
             proc = psutil.Process(pid)
             if os.name == "nt" and hasattr(psutil, "HIGH_PRIORITY_CLASS"):
@@ -623,6 +632,14 @@ class SystemMonitorPro:
         full_name = row[0]
         name = full_name.split(" (")[0]
         hive_name = "HKCU" if "HKCU" in full_name else "HKLM"
+        if hive_name == "HKLM" and not messagebox.askyesno(
+            "Confirm Disable (System-wide)",
+            (
+                f"{name} is a system-wide startup entry (HKLM).\n\n"
+                "Disabling it may impact system behavior. Continue?"
+            ),
+        ):
+            return
         hive = winreg.HKEY_CURRENT_USER if hive_name == "HKCU" else winreg.HKEY_LOCAL_MACHINE
         key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
         try:
@@ -673,10 +690,37 @@ class SystemMonitorPro:
         self.cleanup_output.pack(fill="both", expand=True, padx=20, pady=(6, 20))
 
     def append_cleanup_output(self, text):
-        self.cleanup_output.insert("end", f"{text}\n")
-        self.cleanup_output.see("end")
+        def _append():
+            self.cleanup_output.insert("end", f"{text}\n")
+            self.cleanup_output.see("end")
+
+        if threading.current_thread() is threading.main_thread():
+            _append()
+        else:
+            self.root.after(0, _append)
+
+    def run_cleanup_task(self, label, target):
+        if self.cleanup_task_running:
+            messagebox.showinfo("Cleanup Busy", "Another cleanup scan is already running.")
+            return
+        self.cleanup_task_running = True
+        self.append_cleanup_output(f"{label} started...")
+
+        def worker():
+            try:
+                target()
+            finally:
+                self.cleanup_task_running = False
+                self.append_cleanup_output(f"{label} finished.")
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def clean_temp_files(self):
+        if not messagebox.askyesno(
+            "Confirm Temp Cleanup",
+            "Delete files and folders from the temporary directory?",
+        ):
+            return
         temp_dir = tempfile.gettempdir()
         deleted_count = 0
         freed = 0
@@ -704,6 +748,11 @@ class SystemMonitorPro:
         if os.name != "nt":
             self.append_cleanup_output("Empty Recycle is only available on Windows.")
             return
+        if not messagebox.askyesno(
+            "Confirm Empty Recycle Bin",
+            "Permanently empty the recycle bin contents?",
+        ):
+            return
         try:
             import ctypes
 
@@ -716,6 +765,14 @@ class SystemMonitorPro:
             self.append_cleanup_output(f"Failed to empty recycle bin: {exc}")
 
     def find_large_files(self):
+        if not messagebox.askyesno(
+            "Confirm Large File Scan",
+            "Large file scanning can take a long time. Continue?",
+        ):
+            return
+        self.run_cleanup_task("Large file scan", self._find_large_files_worker)
+
+    def _find_large_files_worker(self):
         root_path = "C:\\" if os.name == "nt" and os.path.exists("C:\\") else "/"
         threshold = 100 * 1024 * 1024
         large_files = []
@@ -740,11 +797,21 @@ class SystemMonitorPro:
             self.append_cleanup_output(f"  {size / 1024 / 1024:.1f} MB - {path}")
 
     def find_duplicates(self):
+        if not messagebox.askyesno(
+            "Confirm Duplicate Scan",
+            "Duplicate scanning can take a long time. Continue?",
+        ):
+            return
+        self.run_cleanup_task("Duplicate scan", self._find_duplicates_worker)
+
+    def _find_duplicates_worker(self):
         root_path = "C:\\" if os.name == "nt" and os.path.exists("C:\\") else "/"
         hashes = {}
         duplicates = []
         scanned = 0
-        self.append_cleanup_output(f"Scanning duplicates in {root_path} (MD5)...")
+        self.append_cleanup_output(
+            f"Scanning duplicates in {root_path} using MD5 (fast fingerprinting, not for security)..."
+        )
         try:
             for base, _, files in os.walk(root_path):
                 for file in files:
@@ -953,22 +1020,22 @@ class SystemMonitorPro:
 
     def activate_profile(self, mode):
         self.profile_status.configure(text=f"Active Profile: {mode}")
-        self.append_optimizer_output(f"{mode} activated.")
+        self.append_optimizer_output(f"{mode} activated (simulation).")
         if mode == "Gaming Mode":
-            self.append_optimizer_output("- Reduced background application load.")
-            self.append_optimizer_output("- Prioritized foreground resources.")
+            self.append_optimizer_output("- Simulated: reduced background application load.")
+            self.append_optimizer_output("- Simulated: prioritized foreground resources.")
         elif mode == "Work Mode":
-            self.append_optimizer_output("- Tuned notifications for focus.")
-            self.append_optimizer_output("- Scheduled non-critical updates.")
+            self.append_optimizer_output("- Simulated: tuned notifications for focus.")
+            self.append_optimizer_output("- Simulated: scheduled non-critical updates.")
         elif mode == "Battery Saver":
-            self.append_optimizer_output("- Reduced background sync activities.")
-            self.append_optimizer_output("- Power-saving constraints applied.")
+            self.append_optimizer_output("- Simulated: reduced background sync activities.")
+            self.append_optimizer_output("- Simulated: applied power-saving constraints.")
         elif mode == "Performance Mode":
-            self.append_optimizer_output("- Maximized performance policy.")
-            self.append_optimizer_output("- Prioritized high-CPU tasks.")
+            self.append_optimizer_output("- Simulated: maximized performance policy.")
+            self.append_optimizer_output("- Simulated: prioritized high-CPU tasks.")
 
     def optimize_now(self):
-        self.append_optimizer_output("Starting one-click optimization...")
+        self.append_optimizer_output("Starting one-click optimization (simulation)...")
         for step in [
             "Memory optimization routine executed.",
             "Temporary cache flush requested.",
@@ -977,7 +1044,7 @@ class SystemMonitorPro:
             "Startup impact analysis refreshed.",
             "Optimization complete.",
         ]:
-            self.append_optimizer_output(f"- {step}")
+            self.append_optimizer_output(f"- Simulated: {step}")
 
     def generate_report(self):
         try:
